@@ -266,9 +266,12 @@ public class WebServer extends NanoHTTPD {
         return newFixedLengthResponse(Status.OK, "application/json; charset=UTF-8", object.toString());
     }
 
-    private Response error(Status status, String message) throws Exception {
+    private Response error(Status status, String message) {
         JSONObject result = new JSONObject();
-        result.put("error", message == null ? "请求失败" : message);
+        try {
+            result.put("error", message == null ? "请求失败" : message);
+        } catch (Exception ignored) {
+        }
         return newFixedLengthResponse(status, "application/json; charset=UTF-8", result.toString());
     }
 
