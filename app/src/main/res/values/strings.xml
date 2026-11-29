@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">互传文件</string>
+    <string name="channel_name">文件服务</string>
+    <string name="channel_desc">局域网文件传输服务正在运行</string>
+    <string name="notify_title">文件服务运行中</string>
+</resources>

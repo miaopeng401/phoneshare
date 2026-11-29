@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>互传文件</title>
+<style>
+  :root{--bg:#f7f8fa;--card:#fff;--line:#e5e6eb;--text:#1f2329;--sub:#646a73;--blue:#185fa5;--blue-dark:#0c447c;--green:#0f6e56;--red:#a32d2d}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .hidden{display:none!important}
+  .wrap{max-width:1080px;margin:0 auto;padding:28px 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:16px}
+  h1{font-size:20px;font-weight:500;margin:0 0 4px}
+  h2{font-size:15px;font-weight:500;margin:0 0 12px}
+  .muted{color:var(--sub);font-size:12px}
+  input[type=text],input[type=password]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--text)}
+  button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:8px;padding:7px 13px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--blue);color:var(--blue)}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  button.primary:hover{background:var(--blue-dark);color:#fff}
+  button.danger{color:var(--red)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .login{max-width:380px;margin:14vh auto}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .crumb{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  .crumb span{color:var(--sub)}
+  .crumb a{color:var(--blue);cursor:pointer;text-decoration:none}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-weight:500;color:var(--sub);font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line)}
+  td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+  tr:last-child td{border-bottom:0}
+  .name{cursor:pointer;color:var(--text)}
+  .name:hover{color:var(--blue)}
+  .ops{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+  .ops button{padding:4px 9px;font-size:12px}
+  .drop{border:1px dashed #b5d4f4;border-radius:10px;padding:22px;text-align:center;color:var(--sub);background:#f8fbff}
+  .drop.over{border-color:var(--blue);background:#eef5fc}
+  .queue{margin-top:12px}
+  .qrow{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:12px}
+  .qname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar{width:120px;height:5px;background:var(--line);border-radius:3px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--green);width:0}
+  .empty{text-align:center;color:var(--sub);padding:36px 0}
+  .msg{margin-top:10px;color:var(--red);font-size:12px;min-height:18px}
+</style>
+</head>
+<body>
+
+<div id="login" class="card login">
+  <h1>互传文件</h1>
+  <p class="muted">输入手机屏幕上显示的访问密码</p>
+  <input id="pin" type="password" placeholder="6 位密码" inputmode="numeric" autocomplete="off">
+  <button id="loginBtn" class="primary" style="width:100%;margin-top:12px">登录</button>
+  <div id="loginMsg" class="msg"></div>
+</div>
+
+<div id="app" class="wrap hidden">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <h1>互传文件</h1>
+        <div class="muted">同一 WiFi 下的手机共享目录</div>
+      </div>
+      <button id="logoutBtn">退出登录</button>
+    </div>
+    <div class="crumb" id="crumb" style="margin-top:16px"></div>
+  </div>
+
+  <div class="card">
+    <h2>上传文件到当前目录</h2>
+    <div id="drop" class="drop">把文件和文件夹拖到这里，或点击下方按钮选择</div>
+    <div class="row" style="margin-top:12px">
+      <button id="pickFiles" class="primary">选择文件</button>
+      <button id="pickFolder">选择整个文件夹</button>
+      <button id="newFolder">新建文件夹</button>
+      <span class="muted">单个文件会覆盖同名文件</span>
+    </div>
+    <input id="filesInput" type="file" multiple class="hidden">
+    <input id="folderInput" type="file" webkitdirectory directory multiple class="hidden">
+    <div id="queue" class="queue"></div>
+  </div>
+
+  <div class="card">
+    <h2>目录内容</h2>
+    <table>
+      <thead><tr><th>名称</th><th style="width:90px">类型</th><th style="width:110px">大小</th><th style="width:230px">操作</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div id="empty" class="empty hidden">这个目录是空的</div>
+  </div>
+</div>
+
+<script>
+var token = localStorage.getItem('phoneshare_token') || new URLSearchParams(location.search).get('token') || '';
+var currentPath = '';
+var roots = [];
+var queue = [];
+var busy = false;
+
+if (token) localStorage.setItem('phoneshare_token', token);
+
+function $(id){ return document.getElementById(id); }
+
+function showLogin(msg){
+  $('app').classList.add('hidden');
+  $('login').classList.remove('hidden');
+  $('loginMsg').textContent = msg || '';
+  $('pin').focus();
+}
+
+function fmtSize(n){
+  if (!n) return '—';
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n/1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n/1048576).toFixed(1) + ' MB';
+  return (n/1073741824).toFixed(2) + ' GB';
+}
+
+async function api(url, opts){
+  opts = opts || {};
+  opts.headers = opts.headers || {};
+  opts.headers['token'] = token;
+  var res = await fetch(url, opts);
+  if (res.status === 401){ showLogin('登录已失效，请重新输入密码'); throw new Error('unauthorized'); }
+  var data = {};
+  try { data = await res.json(); } catch(e){}
+  if (!res.ok) throw new Error(data.error || '请求失败');
+  return data;
+}
+
+$('loginBtn').onclick = doLogin;
+$('pin').addEventListener('keydown', function(e){ if(e.key === 'Enter') doLogin(); });
+
+async function doLogin(){
+  $('loginMsg').textContent = '';
+  try {
+    var res = await fetch('/api/login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pin: $('pin').value.trim()})
+    });
+    var data = await res.json();
+    if (!res.ok) throw new Error(data.error || '密码不正确');
+    token = data.token;
+    localStorage.setItem('phoneshare_token', token);
+    await start();
+  } catch(e){ $('loginMsg').textContent = e.message || '登录失败'; }
+}
+
+$('logoutBtn').onclick = function(){
+  token = '';
+  localStorage.removeItem('phoneshare_token');
+  currentPath = '';
+  showLogin('');
+};
+
+async function start(){
+  var info = await api('/api/info');
+  roots = info.roots || [];
+  $('login').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  await loadList();
+}
+
+async function loadList(){
+  try {
+    var data = await api('/api/list?path=' + encodeURIComponent(currentPath));
+    renderCrumb();
+    renderList(data.entries || []);
+  } catch(e){ if(e.message !== 'unauthorized') alert(e.message); }
+}
+
+function rootName(id){
+  for (var i=0;i<roots.length;i++) if (roots[i].path === id) return roots[i].name;
+  return id;
+}
+
+function renderCrumb(){
+  var box = $('crumb');
+  box.textContent = '';
+  var home = document.createElement('a');
+  home.textContent = '全部目录';
+  home.onclick = function(){ currentPath = ''; loadList(); };
+  box.appendChild(home);
+  if (!currentPath) return;
+  var parts = currentPath.split('/');
+  var acc = '';
+  parts.forEach(function(part, i){
+    acc = acc ? acc + '/' + part : part;
+    var sep = document.createElement('span');
+    sep.textContent = '/';
+    box.appendChild(sep);
+    var a = document.createElement('a');
+    a.textContent = i === 0 ? rootName(part) : part;
+    a.onclick = (function(p){ return function(){ currentPath = p; loadList(); }; })(acc);
+    box.appendChild(a);
+  });
+}
+
+function renderList(entries){
+  var tbody = $('tbody');
+  tbody.textContent = '';
+  $('empty').classList.toggle('hidden', entries.length > 0);
+  entries.forEach(function(item){
+    var tr = document.createElement('tr');
+    var tdName = document.createElement('td');
+    var name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = item.name;
+    name.onclick = function(){
+      if (item.type === 'dir'){ currentPath = item.path; loadList(); }
+      else download(item.path, item.name);
+    };
+    tdName.appendChild(name);
+    var tdType = document.createElement('td');
+    tdType.textContent = item.type === 'dir' ? '目录' : '文件';
+    var tdSize = document.createElement('td');
+    tdSize.textContent = item.type === 'dir' ? '—' : fmtSize(item.size);
+    var tdOps = document.createElement('td');
+    var ops = document.createElement('div');
+    ops.className = 'ops';
+    if (item.type === 'file') ops.appendChild(makeBtn('下载', function(){ download(item.path, item.name); }));
+    if (item.path.indexOf('/') >= 0 && !item.readOnly){
+      ops.appendChild(makeBtn('重命名', function(){
+        var value = prompt('新名称', item.name);
+        if (value && value.trim()) rename(item.path, value.trim());
+      }));
+      ops.appendChild(makeBtn('删除', function(){
+        if (confirm('确定删除「' + item.name + '」？')) remove(item.path);
+      }, 'danger'));
+    }
+    tdOps.appendChild(ops);
+    tr.appendChild(tdName); tr.appendChild(tdType); tr.appendChild(tdSize); tr.appendChild(tdOps);
+    tbody.appendChild(tr);
+  });
+}
+
+function makeBtn(text, fn, cls){
+  var b = document.createElement('button');
+  b.textContent = text;
+  b.className = cls || '';
+  b.onclick = fn;
+  return b;
+}
+
+function download(path, name){
+  var a = document.createElement('a');
+  a.href = '/api/download?path=' + encodeURIComponent(path) + '&token=' + encodeURIComponent(token);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function rename(path, name){
+  try {
+    await api('/api/rename?path=' + encodeURIComponent(path) + '&name=' + encodeURIComponent(name), {method:'POST'});
+    await loadList();
+  } catch(e){ alert(e.message); }
+}
+
+async function remove(path){
+  try {
+    await api('/api/delete?path=' + encodeURIComponent(path), {method:'DELETE'});
+    await loadList();
+  } catch(e){ alert(e.message); }
+}
+
+$('newFolder').onclick = function(){
+  var name = prompt('文件夹名称');
+  if (!name || !name.trim()) return;
+  api('/api/mkdir?path=' + encodeURIComponent(currentPath + '/' + name.trim()), {method:'POST'})
+    .then(loadList).catch(function(e){ alert(e.message); });
+};
+
+$('pickFiles').onclick = function(){ $('filesInput').click(); };
+$('pickFolder').onclick = function(){ $('folderInput').click(); };
+$('filesInput').onchange = function(){ enqueueFiles(this.files); this.value = ''; };
+$('folderInput').onchange = function(){ enqueueFiles(this.files); this.value = ''; };
+
+var drop = $('drop');
+drop.addEventListener('dragover', function(e){ e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', function(){ drop.classList.remove('over'); });
+drop.addEventListener('drop', function(e){
+  e.preventDefault();
+  drop.classList.remove('over');
+  var items = e.dataTransfer.items;
+  var out = [];
+  var pending = 0;
+  function walk(entry, base){
+    if (!entry) return;
+    if (entry.isFile){
+      pending++;
+      entry.file(function(f){ out.push({file:f, path:base + entry.name}); pending--; if(pending===0) enqueue(out); });
+    } else if (entry.isDirectory){
+      var reader = entry.createReader();
+      function read(){
+        reader.readEntries(function(entries){
+          if (entries.length){
+            entries.forEach(function(child){ walk(child, base + entry.name + '/'); });
+            read();
+          }
+        });
+      }
+      read();
+    }
+  }
+  for (var i=0;i<items.length;i++) walk(items[i].webkitGetAsEntry(), '');
+  if (out.length) enqueue(out);
+});
+
+function enqueueFiles(files){
+  var items = [];
+  for (var i=0;i<files.length;i++){
+    var p = files[i].webkitRelativePath || files[i].name;
+    items.push({file:files[i], path:p});
+  }
+  enqueue(items);
+}
+
+function enqueue(items){
+  if (!items.length) return;
+  if (!currentPath){ alert('请先进入一个共享目录再上传'); return; }
+  items.forEach(function(i){ i.pct = 0; i.dir = currentPath; queue.push(i); });
+  renderQueue();
+  if (!busy) runQueue();
+}
+
+function renderQueue(){
+  var box = $('queue');
+  box.textContent = '';
+  var all = queue.slice();
+  all.forEach(function(item){
+    var row = document.createElement('div');
+    row.className = 'qrow';
+    var label = document.createElement('span');
+    label.className = 'qname';
+    label.textContent = item.file.name;
+    var bar = document.createElement('div');
+    bar.className = 'bar';
+    var fill = document.createElement('i');
+    fill.style.width = (item.pct || 0) + '%';
+    bar.appendChild(fill);
+    var pct = document.createElement('span');
+    pct.textContent = (item.pct || 0) + '%';
+    row.appendChild(label); row.appendChild(bar); row.appendChild(pct);
+    if (!item.header){
+      row.appendChild(makeBtn('取消', function(){
+        if (item.xhr) item.xhr.abort();
+      }, 'danger'));
+    }
+    box.appendChild(row);
+  });
+}
+
+function uploadOne(item){
+  return new Promise(function(resolve, reject){
+    var xhr = new XMLHttpRequest();
+    item.xhr = xhr;
+    xhr.open('POST', '/api/upload?path=' + encodeURIComponent(item.dir + '/' + item.path));
+    xhr.setRequestHeader('token', token);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = function(e){
+      if (e.lengthComputable){ item.pct = Math.round(e.loaded * 100 / e.total); renderQueue(); }
+    };
+    xhr.onload = function(){
+      if (xhr.status >= 200 && xhr.status < 300){ item.pct = 100; resolve(); }
+      else {
+        var msg = '上传失败';
+        try { msg = JSON.parse(xhr.responseText).error || msg; } catch(e){}
+        reject(new Error(item.file.name + '：' + msg));
+      }
+    };
+    xhr.onerror = function(){ reject(new Error(item.file.name + '：网络中断')); };
+    xhr.onabort = function(){ reject(new Error(item.file.name + '：已取消')); };
+    xhr.send(item.file);
+  });
+}
+
+async function runQueue(){
+  busy = true;
+  var failed = [];
+  while (queue.length){
+    var item = queue[0];
+    renderQueue();
+    try { await uploadOne(item); }
+    catch(e){ failed.push(e.message); }
+    queue.shift();
+  }
+  busy = false;
+  renderQueue();
+  await loadList();
+  if (failed.length) alert(failed.join('\n'));
+}
+
+if (token) start().catch(function(e){ if (e.message !== 'unauthorized') showLogin(e.message); });
+else showLogin('');
+</script>
+</body>
+</html>
