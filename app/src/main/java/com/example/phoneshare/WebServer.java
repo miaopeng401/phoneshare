@@ -302,15 +302,27 @@ public class WebServer extends NanoHTTPD {
     }
 
     private static byte[] readAll(IHTTPSession session, int limit) throws IOException {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] chunk = new byte[1024];
-        int total = 0;
-        int read;
-        while (total < limit && (read = session.getInputStream().read(chunk, 0, Math.min(chunk.length, limit - total))) > 0) {
-            buffer.write(chunk, 0, read);
-            total += read;
+        // 必须按 Content-Length 读取：浏览器用 HTTP/1.1 长连接，读到 EOF 才会结束，
+        // 会一直阻塞到 NanoHTTPD 的 5 秒 socket 超时并把 "Read timed out" 返回给页面。
+        int length = 0;
+        String lengthText = header(session, "content-length");
+        if (lengthText != null) {
+            try {
+                length = Integer.parseInt(lengthText.trim());
+            } catch (NumberFormatException ignored) {
+            }
         }
-        return buffer.toByteArray();
+        if (length <= 0) return new byte[0];
+        if (length > limit) throw new IOException("请求体过大");
+        byte[] body = new byte[length];
+        InputStream in = session.getInputStream();
+        int offset = 0;
+        while (offset < length) {
+            int read = in.read(body, offset, length - offset);
+            if (read < 0) break;
+            offset += read;
+        }
+        return offset == length ? body : java.util.Arrays.copyOf(body, offset);
     }
 
     private static String formatSize(long size) {
